@@ -18,35 +18,36 @@ int main(int argc, char *argv[])
         std::cout << "Could not init program." << std::endl;
         return 1;
     }
-    else if (argc < 2)
+
+    GLuint quad = mApp.makeShaderProgram();
+    mApp.quadProgram = quad;
+    glUseProgram(quad);
+
+    GLuint compute = mApp.makeComputeShaderProgram();
+    if (!compute)
     {
-        std::cout << "Please provide a .obj file as an argument." << std::endl;
         return 1;
     }
+    mApp.computeProgram = compute;
+    glUseProgram(compute);
 
-    GLuint shaderProgram = mApp.makeShaderProgram();
-    if (!shaderProgram)
-    {
-        return 1;
-    }
-    mApp.shaderProgram = shaderProgram;
-    glUseProgram(shaderProgram);
-    mApp.mesh.push_back(Mesh(argv[1], shaderProgram));
+    // uniforms
+    glUniform2f(glGetUniformLocation(mApp.computeProgram, "uResolution"), 800.0f, 600.0f);
+    glUniform3f(glGetUniformLocation(mApp.computeProgram, "uEye"), 0.0f, 1.0f, 0.5f);
 
-    // set up MVP matrices
-    glm::mat4 model = glm::mat4(1.0f);
-    model = glm::rotate(model, glm::radians(-55.0f), glm::vec3(1.0f, 0.0f, 0.0f)); 
+    // uniforms for compute shader
+    GLuint outputTex;
+    glGenTextures(1, &outputTex);
+    glBindTexture(GL_TEXTURE_2D, outputTex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 800, 600, 0, GL_RGBA, GL_FLOAT, nullptr);
 
-    glm::mat4 view = glm::mat4(1.0f);
-    view = glm::translate(view, glm::vec3(0.0f, 0.0f, -3.0f));
-
-    glm::mat4 projection;
-    projection = glm::perspective(glm::radians(45.0f), 800.0f / 600.0f, 0.1f, 100.0f);
-
-    // send once for fixed camera
-    glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
-    glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
-    glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
+    glBindImageTexture(0, outputTex, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA32F);
+    glGenVertexArrays(1, &mApp.mVAO);
+    mApp.outputTex = outputTex;
 
     glEnable(GL_DEPTH_TEST);
 
@@ -63,11 +64,26 @@ int main(int argc, char *argv[])
         combined[i * 4 + 2] = small[i * 4];
         combined[i * 4 + 3] = 255;
     }
-    mApp.mesh[0].assignTex(combined, 800, 600);
+
+    // pass in noise texture as a uniform
+    GLuint noiseTex;
+    glGenTextures(1, &noiseTex);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, noiseTex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 800, 600, 0, GL_RGBA, GL_UNSIGNED_BYTE, combined);
+
+    glUseProgram(mApp.computeProgram);
+    glUniform1i(glGetUniformLocation(mApp.computeProgram, "uNoiseTex"), 1);
+    glActiveTexture(GL_TEXTURE0);
 
     mApp.loop();
 
-    glDeleteProgram(shaderProgram);
+    glDeleteProgram(compute);
+    glDeleteProgram(quad);
     mApp.closeApp();
     return EXIT_SUCCESS;
 }

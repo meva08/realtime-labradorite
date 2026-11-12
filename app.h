@@ -19,11 +19,15 @@ class App
         App();
         bool running; // tells if prog is running
         std::vector<Mesh> mesh;
-        GLuint shaderProgram;
+        GLuint quadProgram;
+        GLuint computeProgram;
+        GLuint outputTex;
+        GLuint mVAO;
 
         int initProgram();
         void closeApp();
         GLuint makeShaderProgram();
+        GLuint makeComputeShaderProgram();
         void loop();
         void Input();
         void Update();

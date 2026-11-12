@@ -11,7 +11,8 @@
         running = false; // tells if prog is running
         window = nullptr;
         ctx = nullptr;
-        shaderProgram = 0;
+        quadProgram = 0;
+        computeProgram = 0;
     }
     void App::loop()
     {
@@ -120,6 +121,9 @@
     }
     void App::Update()
     {
+        glUseProgram(computeProgram);
+        glDispatchCompute((800 + 7) / 8, (600 + 7) / 8, 1);
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
     }
 
     void App::Render()
@@ -132,10 +136,12 @@
         glClearColor(0.1f, 0.2f, 0.4f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        for (auto& m : mesh)
-        {
-            m.render(shaderProgram);
-        }
+        glUseProgram(quadProgram);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, outputTex);
+        glUniform1i(glGetUniformLocation(quadProgram, "tex"), 0);
+        glBindVertexArray(mVAO);   // core profile requires a VAO bound, even an empty one
+        glDrawArrays(GL_TRIANGLES, 0, 3);
 
         SDL_GL_SwapWindow(window);
     }
@@ -175,8 +181,8 @@
 
     GLuint App::makeShaderProgram()
     {
-        std::string vertSrc = readFile("./shaders/raytracer.vert");
-        std::string fragSrc = readFile("./shaders/raytracer.frag");
+        std::string vertSrc = readFile("./shaders/quad.vert");
+        std::string fragSrc = readFile("./shaders/quad.frag");
 
         if (vertSrc.empty() || fragSrc.empty()) return 0;
 
@@ -202,4 +208,31 @@
         glDeleteShader(vert);
         glDeleteShader(frag);
         return prog;
+    }
+
+    GLuint App::makeComputeShaderProgram()
+    {
+        std::string computeSrc = readFile("./shaders/raytracer.compute");
+        if (computeSrc.empty()) return 0;
+
+        GLuint compute = compileShader(GL_COMPUTE_SHADER, computeSrc);
+        if (!compute) return 0;
+
+        GLuint prog = glCreateProgram();
+        glAttachShader(prog, compute);
+        glLinkProgram(prog);
+
+        GLint ok = 0;
+        glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok)
+        {
+            char log[2048];
+            glGetProgramInfoLog(prog, sizeof(log), nullptr, log);
+            std::cout << "Program link error:\n" << log << std::endl;
+            return 0;
+        }
+
+        glDeleteShader(compute);
+        return prog;
+
     }
