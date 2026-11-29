@@ -28,6 +28,8 @@ class App
         void closeApp();
         GLuint makeShaderProgram();
         GLuint makeComputeShaderProgram();
+        GLuint makeLookUpTexture();
+        void updateLightPos();
         void loop();
         void Input();
         void Update();

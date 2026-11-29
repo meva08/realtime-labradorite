@@ -34,6 +34,9 @@ int main(int argc, char *argv[])
     // uniforms
     glUniform2f(glGetUniformLocation(mApp.computeProgram, "uResolution"), 800.0f, 600.0f);
     glUniform3f(glGetUniformLocation(mApp.computeProgram, "uEye"), 0.0f, 1.0f, 0.5f);
+    glUniform3f(glGetUniformLocation(mApp.computeProgram, "uLightPos"), 0.5f, 0.5f, 0.0f);
+    glUniform3f(glGetUniformLocation(mApp.computeProgram, "uLightColor"), 1.0f, 1.0f, 1.0f);
+    glUniform3f(glGetUniformLocation(mApp.computeProgram, "uLamellaeNormal"), 0.0f, 0.0f, 1.0f);
 
     // uniforms for compute shader
     GLuint outputTex;
@@ -78,6 +81,15 @@ int main(int argc, char *argv[])
 
     glUseProgram(mApp.computeProgram);
     glUniform1i(glGetUniformLocation(mApp.computeProgram, "uNoiseTex"), 1);
+    glActiveTexture(GL_TEXTURE0);
+
+    // build precomputed texture lookup table
+    GLuint lookUpTex = mApp.makeLookUpTexture();
+
+    // send as uniform
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, lookUpTex);
+    glUniform1i(glGetUniformLocation(mApp.computeProgram, "uLookUpTex"), 2);
     glActiveTexture(GL_TEXTURE0);
 
     mApp.loop();

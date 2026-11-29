@@ -36,6 +36,7 @@ template<> struct vec<3>
     double& operator[](const int i)       { assert(i>=0 && i<3); return i ? (1==i ? y : z) : x; }
     double  operator[](const int i) const { assert(i>=0 && i<3); return i ? (1==i ? y : z) : x; }
     float norm() const { return std::sqrt(x*x + y*y + z*z); }
+    vec<3> normalize() const { float n = norm(); return {x/n, y/n, z/n}; }
     float Dot(const vec<3>& v) const { return x*v.x + y*v.y + z*v.z; }
     float Mag(const vec<3>& v) const { return std::sqrt(v.x*v.x + v.y*v.y + v.z*v.z); }
     vec<3> Cross(const vec<3>& v) const { return {x*v.y - y*v.x, y*v.z - z*v.y, z*v.x - x*v.z}; }

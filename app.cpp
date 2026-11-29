@@ -124,6 +124,7 @@
         glUseProgram(computeProgram);
         glDispatchCompute((800 + 7) / 8, (600 + 7) / 8, 1);
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        updateLightPos();
     }
 
     void App::Render()
@@ -235,4 +236,142 @@
         glDeleteShader(compute);
         return prog;
 
+    }
+
+    float bump(float lambda, float center, float width)
+    {
+        float t = (lambda - center) / width;
+        return std::exp(-t * t);
+    }
+
+    double getLabradoriteIntensity(double n_a, double n_b, double wavelength, double theta_a, double theta_b, double d_a, double d_b, double sigma_a, double sigma_b)
+    {
+        double l_a = (4.0 * 3.14159265 ) / wavelength * theta_a * n_a * d_a;
+        double alpha_a = ((l_a * l_a) * (sigma_a * sigma_a)) / (2.0 * (d_a * d_a));
+
+        double l_b = (4.0 * 3.14159265 ) / wavelength * theta_b * n_b * d_b;
+        double alpha_b = ((l_b * l_b) * (sigma_b * sigma_b)) / (2.0 * (d_b * d_b));
+
+        double m = (l_a + l_b) * 0.5;
+        double n = (l_a - l_b) * 0.5;
+
+        double exp_a = exp(-alpha_a);
+        double exp_b = exp(-alpha_b);
+        double exp_a_b = exp(-alpha_a - alpha_b);
+        double exp_2a_2b = exp(-2.0 * alpha_a - 2.0 * alpha_b);
+
+        double intensity = (1.0 - exp_2a_2b) * ((1.0 - ((exp_a + exp_b) * cos(m) * cos(n)) / (1.0 + exp_a_b) + 
+            ((exp_a - exp_b) * sin(m) * sin(n)) / (1.0 - exp_a_b)) /
+            (1.0 + exp_2a_2b - 2.0 * cos(2.0 * m) * exp_a_b));
+            
+        return intensity;
+    }
+
+    GLuint App::makeLookUpTexture()
+    {
+        // generate a 64x64 lookup texture
+        const int size = 256;
+        int samples = 32;
+        std::vector<float> data(size * size * 3, 0.0f);
+        
+        // intensity capping variables
+        float maxIntensity = 0.0f;
+        float maxTheta = 0.0f;
+        float maxWavelength = 0.0f;
+
+        for (int j = 0; j < size; j++)
+        {
+            for (int i = 0; i < size; i++)
+            {
+                // get perlin value and angle for each pixel
+                float x = (i + 0.5f) / size;
+                float sinTheta = (j + 0.5f) / size;
+
+                // define parameters for labradorite intensity based on perlin x value
+                float da, db, sigma_a, sigma_b;
+
+                if (x <= 0.5f)
+                {
+                    da = 70;
+                    db = 60;
+                    sigma_a = 60;
+                    sigma_b = 50;
+                }
+                else if (x <= 0.7f)
+                {
+                    float t = (x - 0.5f) / (0.7f - 0.5f);
+                    da = 70 + (72 - 70) * t;
+                    db = 60 + (67 - 60) * t;
+                    sigma_a = 60 + (16 - 60) * t;
+                    sigma_b = 50 + (16 - 50) * t;
+                }
+                else if (x <= 0.8f)
+                {
+                    float t = (x - 0.7f) / (0.8f - 0.7f);
+                    da = 72 + (90 - 72) * t;
+                    db = 67 + (60 - 67) * t;
+                    sigma_a = 16 + (20 - 16) * t;
+                    sigma_b = 16;
+                }
+                else if (x <= 0.9f)
+                {
+                    float t = (x - 0.8f) / (0.9f - 0.8f);
+                    da = 90 + (152 - 90) * t;
+                    db = 60;
+                    sigma_a = 20;
+                    sigma_b = 16;
+                }
+                else
+                {
+                    da = 152; 
+                    db = 60; 
+                    sigma_a = 20; 
+                    sigma_b = 16;
+                }
+
+
+                int index = (j * size + i) * 3;
+
+                for (int k = 0; k < 32; k++)
+                {
+                    float wavelength = 400.0f + k * 10.0f;
+                    // 1.5 and 1.6 as ior for labradorite
+                    double I = getLabradoriteIntensity(1.5, 1.6, wavelength, sinTheta, sinTheta, da, db, sigma_a, sigma_b);
+
+                    if (I > maxIntensity)
+                    {
+                        maxIntensity = I;
+                        maxTheta = sinTheta;
+                        maxWavelength = wavelength;
+                    }
+                    
+                    // convert scale into 255 - 0
+                    data[index] += I * bump(wavelength, 610.0f, 50.0f);
+                    data[index + 1] += I * bump(wavelength, 545.0f, 45.0f);
+                    data[index + 2] += I * bump(wavelength, 450.0f, 35.0f);
+                }
+            }
+        }
+
+        GLuint tex;
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0,GL_RGB16F, size, size, 0, GL_RGB, GL_FLOAT, data.data());
+        
+        return tex;
+    }
+
+    void App::updateLightPos()
+    {
+        float time = SDL_GetTicks() / 1000.0f;
+        float radius = 1.5f;
+        float speed = 0.5f;
+        float x = radius * std::cos(speed * time);
+        float z = radius * std::sin(speed * time) - 2.0f;
+        glUseProgram(computeProgram);
+        glUniform3f(glGetUniformLocation(computeProgram, "uLightPos"), x, 1.5f, z);
     }

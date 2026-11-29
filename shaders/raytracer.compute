@@ -7,6 +7,12 @@ layout (rgba32f, binding = 0) uniform image2D img;
 uniform vec2 uResolution;
 uniform vec3 uEye;
 uniform sampler2D uNoiseTex;
+uniform sampler2D uLookUpTex;
+uniform vec3 uLamellaeNormal;
+
+// lighting uniforms
+uniform vec3 uLightPos;
+uniform vec3 uLightColor;
 
 // ray tracing functions
 vec3 generateRay(ivec2 pixel)
@@ -32,6 +38,7 @@ struct hitRecord
 	vec3 norm;
 	float t;
 	bool hit;
+    int mat;
 };
 
 // obj intersect functions
@@ -50,6 +57,7 @@ hitRecord intersectSphere(vec3 ray, vec3 eye, vec3 center, float radius, vec3 co
     data.norm = vec3(0.0, 0.0, 0.0);
     data.t = 0.0f;
     data.hit = false;
+    data.mat = 1;
 
     // solve quadratic equation
     vec3 d = ray;
@@ -107,6 +115,37 @@ hitRecord intersectSphere(vec3 ray, vec3 eye, vec3 center, float radius, vec3 co
     return data;
 }
 
+hitRecord intersectPlane(vec3 ray, vec3 eye, vec3 point, vec3 normal, vec3 col)
+{
+    // setup data
+    hitRecord data;
+    data.col = vec3(0.0, 0.0, 0.0);
+    data.norm = vec3(0.0, 0.0, 0.0);
+    data.t = 0.0f;
+    data.mat = 0;
+    data.hit = false;
+
+    float denom = dot(normal, ray);
+    if (abs(denom) < 1e-6)
+    {
+        return data;
+    }
+
+    vec3 diff = point - eye;
+    float t = dot(diff, normal) / denom;;
+
+    if (t > 0)
+    {
+        data.col = col;
+
+        data.norm = denom < 0.0 ? normal : -normal;
+        data.t = t;
+        data.hit  = true;
+    }
+
+    return data;
+}
+
 hitRecord intersectScene(vec3 ray, vec3 eye)
 {
     hitRecord best;
@@ -115,7 +154,28 @@ hitRecord intersectScene(vec3 ray, vec3 eye)
 
     hitRecord h;
 
-    h = intersectSphere(ray, eye, vec3(0, 0.65, -2.0), 0.6, vec3(0.2, 0.4, 1.0));
+    // floor
+    h = intersectPlane(ray, eye, vec3(0,0,0), vec3(0,1,0), vec3(0.8));
+    if (h.hit && h.t < best.t) best = h;
+
+    // ceiling
+    h = intersectPlane(ray, eye, vec3(0,2,0), vec3(0,-1,0), vec3(0.8));
+    if (h.hit && h.t < best.t) best = h;
+
+    // back wall
+    h = intersectPlane(ray, eye, vec3(0,0,-3.5), vec3(0,0,1), vec3(0.8));
+    if (h.hit && h.t < best.t) best = h;
+
+    // left wall red
+    h = intersectPlane(ray, eye, vec3(-1.5,0,0), vec3(1,0,0), vec3(0.75,0.1,0.1));
+    if (h.hit && h.t < best.t) best = h;
+
+    // right wall green
+    h = intersectPlane(ray, eye, vec3(1.5,0,0), vec3(-1,0,0), vec3(0.1,0.75,0.1));
+    if (h.hit && h.t < best.t) best = h;
+
+    // labradorite sphere
+    h = intersectSphere(ray, eye, vec3(0, 1.5, -2.0), 0.6, vec3(0.2, 0.4, 1.0));
     if (h.hit && h.t < best.t) best = h;
 
     return best;
@@ -143,122 +203,199 @@ const vec3 orange      = vec3(110.0, 100.0,  65.0)  / 255.0;
 const vec3 darkOrange  = vec3(95.0,   88.0,  60.0)  / 255.0;
 const vec3 lightOrange = vec3(125.0, 115.0,  75.0)  / 255.0;
 
-vec3 ramp3(float n, float t0, vec3 c0, float t1, vec3 c1, float t2, vec3 c2)
-{
-    if (n <= t0) return c0;
-
-    if (n < t1)
-    {
-        float t = smoothstep(t0, t1, n);
-        return mix(c0, c1, t);
-    }
-
-    if (n < t2)
-    {
-        float t = smoothstep(t1, t2, n);
-        return mix(c1, c2, t);
-    }
-
-    return c2;
-}
-
-vec3 ramp4(float n, float t0, vec3 c0, float t1, vec3 c1, float t2, vec3 c2, float t3, vec3 c3)
-{
-if (n <= t0) return c0;
-
-    if (n < t1)
-    {
-        float t = smoothstep(t0, t1, n);
-        return mix(c0, c1, t);
-    }
-
-    if (n < t2)
-    {
-        float t = smoothstep(t1, t2, n);
-        return mix(c1, c2, t);
-    }
-
-    if (n < t3)
-    {
-        float t = smoothstep(t2, t3, n);
-        return mix(c2, c3, t);
-    }
-
-    return c3;
-}
-
 // color functions determine the final color (based off of shader tree in original paper)
-vec3 blueColor(float nmed, float nsmall)
+vec3 lookupColor(float n, float sinTheta)
 {
-    vec3 left = ramp3(nsmall, 0.3, cyan, 0.37, lightBlue, 1.0, periwinkle);
-    vec3 right = ramp3(nsmall, 0.4, cyan, 0.5,  lightBlue, 0.8, grey);
-    return mix(left, right, smoothstep(0.5, 0.7, nmed));
-
+    // clamp so sintheta cant be 0.0
+    float v = max(sinTheta, 0.02);
+    return textureLod(uLookUpTex, vec2(n, v), 0.0).rgb;
 }
 
-vec3 tealColor(float nmed, float nsmall)
+vec3 blueColor(float nmed, float nsmall, float sinTheta)
 {
-    vec3 a = ramp3(nsmall, 0.1, cyan, 0.3, teal, 0.9, paleTeal);
-    vec3 b = ramp3(nsmall, 0.4, cyan, 0.8, teal, 0.9, paleTeal);
-    vec3 c = mix(teal, flatBlue, 0.5);
+    float x = mix(0.55, 0.7, nsmall);
+    x += (nmed - 0.5) * 0.2 * (0.7 - 0.55);
+    return lookupColor(clamp(x, 0.55, 0.7), sinTheta);
+}
 
-    vec3 color = mix(a, b, smoothstep(0.35, 0.55, nmed));
-    color = mix(color, c, smoothstep(0.50, 0.70, nmed));
+vec3 tealColor(float nmed, float nsmall, float sinTheta)
+{
+    float x = mix(0.7, 0.8, nsmall);
+    x += (nmed - 0.5) * 0.2 * (0.8 - 0.7);
+    return lookupColor(clamp(x, 0.7, 0.8), sinTheta);
+}
+
+vec3 greenColor(float nmed, float nsmall, float sinTheta)
+{
+    float x = mix(0.8, 0.9, nsmall);
+    x += (nmed - 0.5) * 0.2 * (0.9 - 0.8);
+    return lookupColor(clamp(x, 0.8, 0.9), sinTheta);
+}
+
+vec3 orangeColor(float nmed, float nsmall, float sinTheta)
+{
+    float x = mix(0.9, 1.0, nsmall);
+    x += (nmed - 0.5) * 0.2 * (1.0 - 0.9);
+    return lookupColor(clamp(x, 0.9, 1.0), sinTheta);
+}
+
+// reflectance
+vec3 fresnelSchlick(float cosTheta, vec3 F0)
+{
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}  
+
+float DistributionGGX(vec3 N, vec3 H, float roughness)
+{
+    float a      = roughness*roughness;
+    float a2     = a*a;
+    float NdotH  = max(dot(N, H), 0.0);
+    float NdotH2 = NdotH*NdotH;
+	
+    float num   = a2;
+    float denom = (NdotH2 * (a2 - 1.0) + 1.0);
+    denom = PI * denom * denom;
+	
+    return num / denom;
+}
+
+float GeometrySchlickGGX(float NdotV, float roughness)
+{
+    float r = (roughness + 1.0);
+    float k = (r*r) / 8.0;
+
+    float num   = NdotV;
+    float denom = NdotV * (1.0 - k) + k;
+	
+    return num / denom;
+}
+float GeometrySmith(vec3 N, vec3 V, vec3 L, float roughness)
+{
+    float NdotV = max(dot(N, V), 0.0);
+    float NdotL = max(dot(N, L), 0.0);
+    float ggx2  = GeometrySchlickGGX(NdotV, roughness);
+    float ggx1  = GeometrySchlickGGX(NdotL, roughness);
+	
+    return ggx1 * ggx2;
+}
+
+// color indexing and blending from original texture shader tree
+vec3 getLabradoriteColor(float nlarge, float nmed, float nsmall, float sinTheta)
+{
+    vec3 cB = blueColor(nmed, nsmall, sinTheta);
+    vec3 cT = tealColor(nmed, nsmall, sinTheta);
+    vec3 cG = greenColor(nmed, nsmall, sinTheta);
+    vec3 cO = orangeColor(nmed, nsmall, sinTheta);
+
+    float blueTeal = smoothstep(0.15, 0.65, nlarge);
+    float tealGreen = smoothstep(0.35, 0.85, nlarge);
+    float greenOrange = smoothstep(0.60, 1.0, nlarge);
+
+    vec3 color = mix(cB, cT, blueTeal);
+    color = mix(color, cG, tealGreen);
+    color = mix(color, cO, greenOrange);
+
     return color;
 }
 
-vec3 yellowColor(float nmed, float nsmall)
+vec3 colorWall(hitRecord data, vec3 WorldPos)
 {
-    vec3 color;
-    color = ramp3(nsmall, 0.3, yellow, 0.5, darkYellow, 0.9, paleYellow);
-    color = mix(yellow, color, 0.25);
+    vec3 L = normalize(uLightPos - WorldPos);
+    float distance = length(uLightPos - WorldPos);
+    float attenuation = 1.0 / (distance * distance);
+    vec3 radiance = uLightColor * 0.25 * attenuation;
+
+    vec3 color = vec3(10.0) * radiance * data.col;
     return color;
 }
-
-vec3 orangeColor(float nmed, float nsmall)
-{
-    vec3 color;
-
-    vec3 left = ramp4(nsmall, 0.17, orange, 0.17, darkOrange, 0.5, orange, 1.0, lightOrange);
-    vec3 right = ramp3(nsmall, 0.15, orange, 0.17, darkOrange, 1.0, lightOrange);
-
-    color = mix(left, right, smoothstep(0.5, 0.7, nmed));
-    return color;
-}
-
 vec3 rayColor(vec3 ray, vec3 eye)
 {
-    vec3 throughput = vec3(1.0);
-    vec3 color = vec3(0.0, 0.0, 1.0);
+    vec3 albedo = vec3(0.0, 0.0, 1.0);
     hitRecord data = intersectScene(ray, eye);
-
+    vec3 WorldPos = eye + ray * data.t;
 
     if (!data.hit)
     {
-        return color;
+        return albedo;
+    }
+    if (data.mat == 0)
+    {
+        return colorWall(data, WorldPos);
     }
 
     vec2 uv = sphereUV(data.norm);
-    vec3 albedo = textureLod(uNoiseTex, uv, 0.0).rgb;
+    vec3 tex = textureLod(uNoiseTex, uv, 0.0).rgb;
 
-    float nlarge = albedo.r;
-    float nmed = albedo.g;
-    float nsmall = albedo.b;
+    float nlarge = tex.r;
+    float nmed = tex.g;
+    float nsmall = tex.b;
 
-    vec3 cB = blueColor(nmed, nsmall);
-    vec3 cT = tealColor(nmed, nsmall);
-    vec3 cY = yellowColor(nmed, nsmall);
-    vec3 cO = orangeColor(nmed, nsmall);
-
-
-    float blueTeal = smoothstep(0.15, 0.65, nlarge);
-    float tealYellow = smoothstep(0.35, 0.85, nlarge);
-    float yellowOrange = smoothstep(0.60, 1.0, nlarge);
-
-    color = mix(cB, cT, blueTeal);
-    color = mix(color, cY, tealYellow);
-    color = mix(color, cO, yellowOrange);
+    // pbr variables
+    float metallic = 0.0;
+    float roughness = 0.2;
+    vec3 Lo = vec3(0.0);
     
+    // reflectance
+    vec3 N = normalize(data.norm);
+    vec3 V = normalize(eye - WorldPos);
+
+    // per light variables
+    vec3 L = normalize(uLightPos - WorldPos);
+    vec3 H = normalize(V + L);
+    float NdotL = max(dot(N, L), 0.0);
+
+    // get albedo color based on material type
+    float ior = 1.50;
+    vec3 t = refract(-L, N, 1.0 / ior);
+    float sinTheta = abs(dot(t, normalize(uLamellaeNormal)));
+
+    // ambient term
+    vec3 aterm = vec3(0.03);
+
+
+    // calculate gray portion of stone
+    vec3 grayRef = getLabradoriteColor(nlarge, nmed, nsmall, 0.6);
+    vec3 gray = vec3(dot(grayRef, vec3(0.299, 0.587, 0.114)));
+    gray *= vec3(0.40, 0.48, 0.50);
+
+    // get color version
+    vec3 labColor = getLabradoriteColor(nlarge, nmed, nsmall, sinTheta);
+
+    // show color where light hits
+    vec3 R = reflect(-L, uLamellaeNormal);
+    float flash = pow(max(dot(R, V), 0.0), 8.0);
+    float gate = smoothstep(0.0, 0.3, NdotL) * flash;
+
+    albedo = mix(gray, labColor, gate);
+
+
+    float distance = length(uLightPos - WorldPos);
+    float attenuation = 1.0 / (distance * distance);
+    vec3 radiance = uLightColor * 0.25 * attenuation;
+
+
+    vec3 F0 = vec3(0.04); 
+    F0 = mix(F0, albedo, metallic);
+    vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+    
+    float NDF = DistributionGGX(N, H, roughness);       
+    float G = GeometrySmith(N, V, L, roughness); 
+
+    // cook-torrance brdf
+    vec3 numerator = NDF * G * F;
+    float denominator = 4.0 * max(dot(N, V), 0.0) * max(dot(N, L), 0.0)  + 0.0001;
+    vec3 specular = numerator / denominator;
+
+    vec3 kS = F;
+    vec3 kD = vec3(1.0) - kS;
+    kD *= 1.0 - metallic;
+
+    // outgoing reflectance
+    Lo += (kD * albedo / PI + specular) * radiance * NdotL;
+    
+
+    vec3 ambient = aterm * albedo;
+    vec3 color = ambient + Lo;
     return color;
 }
 
@@ -282,5 +419,11 @@ void main()
     }
 
     color /= float(samplesPerFrame);
+
+    // add exposure and tone mapping so colors are not washed out
+    float exposure = 1.3;
+    color *= exposure;
+    color = color / (1.0 + color);  
+
     imageStore(img, pixel, vec4(color, 1.0));
 }
