@@ -7,13 +7,13 @@ The primary methods for this implementation were derived from the paper, "Render
 <table>
   <tr>
     <td>
-      <img width="804" height="604" alt="Screenshot 2026-12-02 212157" src="https://github.com/user-attachments/assets/db63942c-0226-4c00-bdb4-a26d1be59448" />
+      <img width="794" height="594" alt="Screenshot 2026-12-02 212225" src="https://github.com/user-attachments/assets/30d424b5-7723-4898-ae76-5d131aa80811" />
+    </td>
+    <td>
+          <img width="804" height="604" alt="Screenshot 2026-12-02 212157" src="https://github.com/user-attachments/assets/db63942c-0226-4c00-bdb4-a26d1be59448" />
     </td>
     <td>
       <img width="800" height="588" alt="Screenshot 2026-12-02 212210" src="https://github.com/user-attachments/assets/8bdf2e48-0bd5-4ceb-b4f4-a1f86d0feb75" />
-    </td>
-    <td>
-      <img width="794" height="594" alt="Screenshot 2026-12-02 212225" src="https://github.com/user-attachments/assets/30d424b5-7723-4898-ae76-5d131aa80811" />
     </td>
   </tr>
 </table>
