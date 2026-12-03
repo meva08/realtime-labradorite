@@ -1,7 +1,7 @@
 # Realtime Physically-Based Simulation of Labradorite
 
 This repository is represents the code for my senior thesis research project. 
-The primary methods for this implementation were derived from the paper, "Rendering the Effects of Labradorescence" by Andrea Weidlich and Alexander Wilkie.
+The primary methods for this implementation were derived from the paper, "Rendering the Effect of Labradorescence" by Andrea Weidlich and Alexander Wilkie.
 
 ## Screenshots
 <table>
