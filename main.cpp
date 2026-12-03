@@ -4,6 +4,7 @@
 #include <fstream>
 #include <sstream>
 #include "app.h"
+#include "skybox.h"
 #include "utils/math.h"
 
 
@@ -38,7 +39,7 @@ int main(int argc, char *argv[])
     glUniform3f(glGetUniformLocation(mApp.computeProgram, "uLightColor"), 1.0f, 1.0f, 1.0f);
     glUniform3f(glGetUniformLocation(mApp.computeProgram, "uLamellaeNormal"), 0.0f, 0.0f, 1.0f);
 
-    // uniforms for compute shader
+    // texture uniforms
     GLuint outputTex;
     glGenTextures(1, &outputTex);
     glBindTexture(GL_TEXTURE_2D, outputTex);
@@ -68,7 +69,7 @@ int main(int argc, char *argv[])
         combined[i * 4 + 3] = 255;
     }
 
-    // pass in noise texture as a uniform
+    // perlin noise texture uniform
     GLuint noiseTex;
     glGenTextures(1, &noiseTex);
     glActiveTexture(GL_TEXTURE1);
@@ -90,6 +91,16 @@ int main(int argc, char *argv[])
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, lookUpTex);
     glUniform1i(glGetUniformLocation(mApp.computeProgram, "uLookUpTex"), 2);
+    glActiveTexture(GL_TEXTURE0);
+
+    // skybox uniform
+    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+    SkyBox sky;
+    GLuint skyboxTex = sky.makeSkyBox();
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, skyboxTex);
+    glUseProgram(mApp.computeProgram);
+    glUniform1i(glGetUniformLocation(mApp.computeProgram, "uSkybox"), 3);
     glActiveTexture(GL_TEXTURE0);
 
     mApp.loop();

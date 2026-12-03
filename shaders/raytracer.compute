@@ -8,6 +8,7 @@ uniform vec2 uResolution;
 uniform vec3 uEye;
 uniform sampler2D uNoiseTex;
 uniform sampler2D uLookUpTex;
+uniform samplerCube uSkybox;
 uniform vec3 uLamellaeNormal;
 
 // lighting uniforms
@@ -154,26 +155,6 @@ hitRecord intersectScene(vec3 ray, vec3 eye)
 
     hitRecord h;
 
-    // floor
-    h = intersectPlane(ray, eye, vec3(0,0,0), vec3(0,1,0), vec3(0.8));
-    if (h.hit && h.t < best.t) best = h;
-
-    // ceiling
-    h = intersectPlane(ray, eye, vec3(0,2,0), vec3(0,-1,0), vec3(0.8));
-    if (h.hit && h.t < best.t) best = h;
-
-    // back wall
-    h = intersectPlane(ray, eye, vec3(0,0,-3.5), vec3(0,0,1), vec3(0.8));
-    if (h.hit && h.t < best.t) best = h;
-
-    // left wall red
-    h = intersectPlane(ray, eye, vec3(-1.5,0,0), vec3(1,0,0), vec3(0.75,0.1,0.1));
-    if (h.hit && h.t < best.t) best = h;
-
-    // right wall green
-    h = intersectPlane(ray, eye, vec3(1.5,0,0), vec3(-1,0,0), vec3(0.1,0.75,0.1));
-    if (h.hit && h.t < best.t) best = h;
-
     // labradorite sphere
     h = intersectSphere(ray, eye, vec3(0, 1.5, -2.0), 0.6, vec3(0.2, 0.4, 1.0));
     if (h.hit && h.t < best.t) best = h;
@@ -181,27 +162,6 @@ hitRecord intersectScene(vec3 ray, vec3 eye)
     return best;
 }
 
-// color 
-// const local variables
-const float thresholds[4] = float[4](0.2, 0.7, 0.8, 0.9);
-
-// colors (0-255 RGB, divided by 255 for GLSL)
-const vec3 flatBlue    = vec3(18.0,  48.0,  70.0)  / 255.0;
-const vec3 periwinkle  = vec3(28.0,  70.0,  88.0)  / 255.0;
-const vec3 lightBlue   = vec3(38.0,  95.0,  112.0) / 255.0;
-const vec3 cyan = vec3(40.0, 95.0, 105.0) / 255.0;
-const vec3 grey        = vec3(14.0,  44.0,  54.0)  / 255.0;
-
-const vec3 teal        = vec3(60.0,  108.0,  88.0)  / 255.0;
-const vec3 paleTeal    = vec3(100.0, 125.0,  78.0)  / 255.0;
-
-const vec3 yellow      = vec3(120.0, 130.0,  70.0)  / 255.0;
-const vec3 darkYellow  = vec3(115.0, 123.0,  68.0)  / 255.0;
-const vec3 paleYellow  = vec3(234.0, 192.0,  101.0)  / 255.0;
-
-const vec3 orange      = vec3(110.0, 100.0,  65.0)  / 255.0;
-const vec3 darkOrange  = vec3(95.0,   88.0,  60.0)  / 255.0;
-const vec3 lightOrange = vec3(125.0, 115.0,  75.0)  / 255.0;
 
 // color functions determine the final color (based off of shader tree in original paper)
 vec3 lookupColor(float n, float sinTheta)
@@ -298,7 +258,7 @@ vec3 getLabradoriteColor(float nlarge, float nmed, float nsmall, float sinTheta)
     return color;
 }
 
-vec3 colorWall(hitRecord data, vec3 WorldPos)
+vec3 colorFlat(hitRecord data, vec3 WorldPos)
 {
     vec3 L = normalize(uLightPos - WorldPos);
     float distance = length(uLightPos - WorldPos);
@@ -308,6 +268,18 @@ vec3 colorWall(hitRecord data, vec3 WorldPos)
     vec3 color = vec3(10.0) * radiance * data.col;
     return color;
 }
+
+// ray color helpers
+vec3 getGrayAlbedo(float nlarge, float nmed, float nsmall, float sinTheta, vec3 H, float flash, float lit, float NdotL)
+{
+    // calculate gray portion of stone
+    vec3 grayRef = getLabradoriteColor(nlarge, nmed, nsmall, 0.6);
+    vec3 gray = vec3(dot(grayRef, vec3(0.299, 0.587, 0.114)));
+    gray *= vec3(0.40, 0.48, 0.50);
+
+    return gray;
+}
+
 vec3 rayColor(vec3 ray, vec3 eye)
 {
     vec3 albedo = vec3(0.0, 0.0, 1.0);
@@ -316,11 +288,7 @@ vec3 rayColor(vec3 ray, vec3 eye)
 
     if (!data.hit)
     {
-        return albedo;
-    }
-    if (data.mat == 0)
-    {
-        return colorWall(data, WorldPos);
+        return textureLod(uSkybox, ray, 0.0).rgb;
     }
 
     vec2 uv = sphereUV(data.norm);
@@ -334,6 +302,7 @@ vec3 rayColor(vec3 ray, vec3 eye)
     float metallic = 0.0;
     float roughness = 0.2;
     vec3 Lo = vec3(0.0);
+    float ior = 1.50;
     
     // reflectance
     vec3 N = normalize(data.norm);
@@ -345,33 +314,26 @@ vec3 rayColor(vec3 ray, vec3 eye)
     float NdotL = max(dot(N, L), 0.0);
 
     // get albedo color based on material type
-    float ior = 1.50;
-    vec3 t = refract(-L, N, 1.0 / ior);
-    float sinTheta = abs(dot(t, normalize(uLamellaeNormal)));
+    // calculate angle for the colour lookup
+    float eta = 1.0 / ior;
+    vec3 Lt = L - dot(N, L) * N;
+    float k = max(1.0 - eta * eta * dot(Lt, Lt), 0.0);
+    vec3 m = N * sqrt(k) - eta * Lt;
 
-    // ambient term
-    vec3 aterm = vec3(0.03);
+    float sinTheta = abs(dot(normalize(m), normalize(uLamellaeNormal)));
+    float flash = dot(H, normalize(uLamellaeNormal));
+    float lit = smoothstep(0.0, 1.2, NdotL);
 
-
-    // calculate gray portion of stone
-    vec3 grayRef = getLabradoriteColor(nlarge, nmed, nsmall, 0.6);
-    vec3 gray = vec3(dot(grayRef, vec3(0.299, 0.587, 0.114)));
-    gray *= vec3(0.40, 0.48, 0.50);
-
-    // get color version
+    // get color version from texture
     vec3 labColor = getLabradoriteColor(nlarge, nmed, nsmall, sinTheta);
 
-    // show color where light hits
-    vec3 R = reflect(-L, uLamellaeNormal);
-    float flash = pow(max(dot(R, V), 0.0), 8.0);
-    float gate = smoothstep(0.0, 0.3, NdotL) * flash;
+    // get gray albedo
+    albedo = getGrayAlbedo(nlarge, nmed, nsmall, sinTheta, H, flash, lit, NdotL);
 
-    albedo = mix(gray, labColor, gate);
-
-
+    // fresnel calculations
     float distance = length(uLightPos - WorldPos);
     float attenuation = 1.0 / (distance * distance);
-    vec3 radiance = uLightColor * 0.25 * attenuation;
+    vec3 radiance = uLightColor * 0.5 * attenuation;
 
 
     vec3 F0 = vec3(0.04); 
@@ -391,11 +353,37 @@ vec3 rayColor(vec3 ray, vec3 eye)
     kD *= 1.0 - metallic;
 
     // outgoing reflectance
-    Lo += (kD * albedo / PI + specular) * radiance * NdotL;
+    Lo += (kD * albedo / PI + specular) * radiance * NdotL; 
     
+    // ambient term
+    vec3 aconst = vec3(0.1);
+    vec3 ambient = aconst * albedo;
 
-    vec3 ambient = aterm * albedo;
-    vec3 color = ambient + Lo;
+    // make lit term brighter
+    vec3 glow = aconst * 0.8 * labColor * lit;
+
+    // final color
+    vec3 color = ambient + Lo + glow;
+
+    // calculate skybox reflection
+    vec3 origin = WorldPos + N * 0.002;
+    vec3 R = reflect(-V, N);
+    hitRecord rh = intersectScene(R, origin);
+
+    vec3 envColor;
+    if (rh.hit)
+    {
+        envColor = colorFlat(rh, origin + R * rh.t);
+    }
+    else
+    {
+        envColor = textureLod(uSkybox, R, 3.0).rgb;
+    }
+
+    float F_env = min(fresnelSchlick(max(dot(N, V), 0.0), vec3(0.048)).r, 0.2);
+    const float ENV_STRENGTH = 0.3;
+
+    color += envColor * F_env * ENV_STRENGTH; 
     return color;
 }
 
@@ -421,7 +409,7 @@ void main()
     color /= float(samplesPerFrame);
 
     // add exposure and tone mapping so colors are not washed out
-    float exposure = 1.3;
+    float exposure = 1.2;
     color *= exposure;
     color = color / (1.0 + color);  
 
